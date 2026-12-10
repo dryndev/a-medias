@@ -4,6 +4,9 @@
    A medias — gastos compartidos con Google Sheets por detrás
    ========================================================= */
 
+/** URL del Apps Script de vuestra hoja. Sale ya escrita en Ajustes: solo hay que poner la clave. */
+const URL_POR_DEFECTO = 'https://script.google.com/macros/s/AKfycbyfc-bvI6d7dYErVOYRk3PMUrvbBBTwoA0OU7nB3mzF7O91tKU2oIuBa-eTiQydwXFT/exec';
+
 /* ---------- Utilidades ---------- */
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -302,7 +305,7 @@ function vistaInicio() {
     ${cabecera('A medias', { derecha: `<a class="icon-btn" href="#/ajustes" aria-label="Ajustes">${I.ajustes}</a>` })}
     <main class="wrap">
       ${!CONFIG?.url ? `<div class="aviso"><b>Modo local.</b> Los datos solo se guardan en este móvil.
-        <a href="#/ajustes">Conectar con tu hoja de Google</a></div>` : ''}
+        <a href="#/ajustes">Conectar con la hoja (solo hace falta la clave)</a></div>` : ''}
       ${gs.length ? gs.map(g => {
         const es = gastosDe(g.id).filter(e => e.tipo === 'gasto');
         const total = es.reduce((a, e) => a + e.importe, 0);
@@ -673,7 +676,7 @@ function vistaAjustes() {
     <main class="wrap">
       <form id="f" novalidate>
         <label class="campo"><span>URL del script de la hoja</span>
-          <input type="url" name="url" placeholder="https://script.google.com/macros/s/…/exec" value="${esc(CONFIG?.url || '')}" autocomplete="off"></label>
+          <input type="url" name="url" placeholder="https://script.google.com/macros/s/…/exec" value="${esc(CONFIG?.url || URL_POR_DEFECTO)}" autocomplete="off"></label>
         <label class="campo"><span>Clave</span>
           <input type="password" name="clave" placeholder="La misma que pusiste en el script" value="${esc(CONFIG?.clave || '')}" autocomplete="off"></label>
         <p class="err" id="err" hidden></p>
