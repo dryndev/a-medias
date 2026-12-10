@@ -499,7 +499,7 @@ function vistaFormGasto(g, e) {
           <input name="concepto" maxlength="80" autocomplete="off" placeholder="Cena, súper, gasolina…" value="${esc(e?.concepto || '')}"></label>
         <fieldset><legend>Pagado por</legend>
           <div class="chips">${ms.map(m => `<label class="chip"><input type="checkbox" name="pagador" value="${m.id}" ${m.id in pagIni ? 'checked' : ''}>${avatar(m, 'peq')}${esc(m.nombre)}</label>`).join('')}</div>
-          <p class="nota" id="nota-pag">Si pagasteis entre varios, marca a cada uno.</p>
+          <p class="nota" id="nota-pag">Si pagasteis entre varios, marca a cada uno: se reparte a partes iguales y puedes cambiar la cantidad de cada uno.</p>
           <div class="card reparto" id="pag-importes">${ms.map(m => `
             <label class="fila-rep" data-fila-pag="${m.id}">${avatar(m, 'peq')}<span class="n">${esc(m.nombre)} pagó</span>
               <input class="imp-m" data-pag="${m.id}" inputmode="decimal" placeholder="0,00" value="${variosIni && pagIni[m.id] ? aInput(pagIni[m.id]) : ''}"></label>`).join('')}</div>
@@ -535,15 +535,39 @@ function vistaFormGasto(g, e) {
       const pagSel = () => $$('input[name=pagador]:checked', f).map(i => i.value);
       const textoResto = dif => dif === 0 ? 'Cuadra con el total ✓' : dif > 0 ? `Faltan ${fmt(dif)}` : `Te pasas en ${fmt(-dif)}`;
 
-      function actualizar() {
-        // Pagadores: con más de uno, cada uno pone cuánto pagó
+      // Pagadores cuyo importe ha escrito el usuario a mano; el resto se reparte solo.
+      // Al editar un gasto, solo cuentan como "a mano" si no era un reparto a partes iguales.
+      const manualPag = new Set();
+      if (variosIni) {
+        const ids = Object.keys(pagIni);
+        const igual = repartirIgual(e.importe, ids);
+        if (ids.some(id => igual[id] !== pagIni[id])) ids.forEach(id => manualPag.add(id));
+      }
+      const campoPag = id => $(`[data-pag="${id}"]`);
+
+      function actualizar(ev) {
+        // Si el usuario escribe en el importe de un pagador, ese queda fijo (vacío = vuelve a automático)
+        const tocado = ev?.target?.dataset?.pag;
+        if (tocado) ev.target.value.trim() ? manualPag.add(tocado) : manualPag.delete(tocado);
+
+        // Pagadores: con más de uno, lo que falta se reparte a partes iguales entre los automáticos
         const sel = pagSel();
         const varios = sel.length > 1;
         $('#pag-importes').hidden = !varios;
         $('#nota-pag').hidden = varios;
         $$('[data-fila-pag]').forEach(r => r.hidden = !sel.includes(r.dataset.filaPag));
+        for (const id of [...manualPag]) if (!sel.includes(id)) { manualPag.delete(id); campoPag(id).value = ''; }
         const restoPag = $('#resto-pag');
         if (varios) {
+          const t = total() || 0;
+          const auto = sel.filter(id => !manualPag.has(id));
+          const fijo = sel.filter(id => manualPag.has(id)).reduce((a, id) => a + (aCent(campoPag(id).value) || 0), 0);
+          const partes = auto.length ? repartirIgual(Math.max(0, t - fijo), auto) : {};
+          for (const id of sel) {
+            const c = campoPag(id);
+            c.classList.toggle('auto', !manualPag.has(id));
+            if (!manualPag.has(id)) c.value = t ? aInput(partes[id]) : '';
+          }
           const suma = sel.reduce((a, id) => a + (aCent($(`[data-pag="${id}"]`).value) || 0), 0);
           const dif = (total() || 0) - suma;
           restoPag.textContent = textoResto(dif);
