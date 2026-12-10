@@ -120,11 +120,26 @@ const gastosDe = gid => Object.values(S.gastos).filter(e => e.grupoId === gid &&
 const miembro = (g, id) => g.miembros.find(m => m.id === id) || { id, nombre: '¿?' };
 const activos = g => g.miembros.filter(m => !m.archivado);
 const pendiente = (tabla, id) => !!S.pendientes[`${tabla}:${id}`];
+const principal = e => Object.keys(e.pagadores)[0];
+/** "Adrián", "Adrián y Laura", "Adrián, Laura y Marta" */
+function listaNombres(nombres) {
+  return nombres.length < 2 ? (nombres[0] || '') : `${nombres.slice(0, -1).join(', ')} y ${nombres.at(-1)}`;
+}
+const quienPago = (g, e) => {
+  const ids = Object.keys(e.pagadores);
+  return `${esc(listaNombres(ids.map(id => miembro(g, id).nombre)))} ${ids.length > 1 ? 'pagaron' : 'pagó'}`;
+};
+/** En la hoja, "pagadoPor" es un id si pagó una persona, o {"id":céntimos,...} si pagaron varias */
+function leerPagadores(texto, importe) {
+  const t = String(texto || '');
+  if (t.startsWith('{')) return parseJSON(t, {});
+  return t ? { [t]: importe } : {};
+}
 
 function saldos(g) {
   const s = Object.fromEntries(g.miembros.map(m => [m.id, 0]));
   for (const e of gastosDe(g.id)) {
-    s[e.pagadoPor] = (s[e.pagadoPor] || 0) + e.importe;
+    for (const [id, c] of Object.entries(e.pagadores)) s[id] = (s[id] || 0) + c;
     for (const [id, c] of Object.entries(e.reparto.p)) s[id] = (s[id] || 0) - c;
   }
   return s;
@@ -158,16 +173,22 @@ function deHoja(tabla, r) {
     id: r.id, nombre: r.nombre, miembros: parseJSON(r.miembros, []),
     creado: r.creado, modificado: r.modificado, borrado: r.borrado === '1',
   };
+  const importe = aCent(r.importe) ?? 0;
   return {
     id: r.id, grupoId: r.grupoId, tipo: r.tipo || 'gasto', concepto: r.concepto,
-    importe: aCent(r.importe) ?? 0, pagadoPor: r.pagadoPor,
+    importe, pagadores: leerPagadores(r.pagadoPor, importe),
     reparto: parseJSON(r.reparto, { m: 'igual', p: {} }), fotoId: r.fotoId || '',
     creado: r.creado, modificado: r.modificado, borrado: r.borrado === '1',
   };
 }
 function aHoja(tabla, r) {
   if (tabla === 'grupos') return { ...r, miembros: JSON.stringify(r.miembros), borrado: r.borrado ? '1' : '' };
-  return { ...r, importe: aTexto(r.importe), reparto: JSON.stringify(r.reparto), borrado: r.borrado ? '1' : '' };
+  const { pagadores, ...resto } = r;
+  const ids = Object.keys(pagadores);
+  return {
+    ...resto, importe: aTexto(r.importe), reparto: JSON.stringify(r.reparto), borrado: r.borrado ? '1' : '',
+    pagadoPor: ids.length === 1 ? ids[0] : JSON.stringify(pagadores),
+  };
 }
 
 /* ---------- Sincronización ---------- */
@@ -358,7 +379,7 @@ function vistaGrupo(g, pestana) {
           if (!confirm(`¿Registrar que ${de} ha pagado ${fmt(p.c)} a ${a}?`)) return;
           marcar('gastos', {
             id: uid(), grupoId: g.id, tipo: 'pago', concepto: 'Pago', importe: p.c,
-            pagadoPor: p.de, reparto: { m: 'importes', p: { [p.a]: p.c } }, fotoId: '',
+            pagadores: { [p.de]: p.c }, reparto: { m: 'importes', p: { [p.a]: p.c } }, fotoId: '',
             creado: ahora(), borrado: false,
           });
           toast('Pago registrado');
@@ -379,15 +400,15 @@ function vistaGrupo(g, pestana) {
       const a = Object.keys(e.reparto.p)[0];
       filas.push(`<a class="gasto pago" href="#/g/${g.id}/e/${e.id}">
         <span class="icono-pago">${I.flecha}</span>
-        <div class="cuerpo"><div class="tit">${esc(miembro(g, e.pagadoPor).nombre)} pagó a ${esc(miembro(g, a).nombre)} ${pend}</div>
+        <div class="cuerpo"><div class="tit">${esc(miembro(g, principal(e)).nombre)} pagó a ${esc(miembro(g, a).nombre)} ${pend}</div>
           <div class="sub">${fHora.format(new Date(e.creado))}</div></div>
         <div class="imp">${fmt(e.importe)}</div></a>`);
     } else {
       const n = Object.values(e.reparto.p).filter(c => c > 0).length;
       filas.push(`<a class="gasto" href="#/g/${g.id}/e/${e.id}">
-        ${avatar(miembro(g, e.pagadoPor))}
+        ${avatar(miembro(g, principal(e)))}
         <div class="cuerpo"><div class="tit">${esc(e.concepto)} ${e.fotoId ? I.camara : ''} ${pend}</div>
-          <div class="sub">${esc(miembro(g, e.pagadoPor).nombre)} pagó · entre ${n}</div></div>
+          <div class="sub">${quienPago(g, e)} · entre ${n}</div></div>
         <div class="imp">${fmt(e.importe)}<div class="hora">${fHora.format(new Date(e.creado))}</div></div></a>`);
     }
   }
@@ -417,11 +438,11 @@ function vistaDetalle(g, e) {
       ${e.fotoId ? `<div id="det-foto"><div class="det-foto-vacia">Cargando foto…</div></div>` : ''}
       <section class="card det">
         ${esPago
-          ? `<p class="conc">${esc(miembro(g, e.pagadoPor).nombre)} pagó a ${esc(miembro(g, reparto[0]?.[0]).nombre)}</p>`
+          ? `<p class="conc">${esc(miembro(g, principal(e)).nombre)} pagó a ${esc(miembro(g, reparto[0]?.[0]).nombre)}</p>`
           : `<p class="conc">${esc(e.concepto)}</p>`}
         <div class="total">${fmt(e.importe)}</div>
         ${esPago ? '' : `<dl>
-          <div><dt>Pagado por</dt><dd class="rep-l">${avatar(miembro(g, e.pagadoPor), 'peq')}<span>${esc(miembro(g, e.pagadoPor).nombre)}</span></dd></div>
+          <div><dt>Pagado por</dt><dd>${Object.entries(e.pagadores).map(([id, c], _, todos) => `<div class="rep-l">${avatar(miembro(g, id), 'peq')}<span>${esc(miembro(g, id).nombre)}</span>${todos.length > 1 ? `<b>${fmt(c)}</b>` : ''}</div>`).join('')}</dd></div>
           <div><dt>Dividido entre ${reparto.length} ${e.reparto.m === 'igual' ? '(a partes iguales)' : '(importes exactos)'}</dt>
             <dd>${reparto.map(([id, c]) => `<div class="rep-l">${avatar(miembro(g, id), 'peq')}<span>${esc(miembro(g, id).nombre)}</span><b>${fmt(c)}</b></div>`).join('')}</dd></div>
         </dl>`}
@@ -460,9 +481,11 @@ function vistaDetalle(g, e) {
 }
 
 function vistaFormGasto(g, e) {
-  const ms = g.miembros.filter(m => !m.archivado || (e && (e.pagadoPor === m.id || e.reparto.p[m.id])));
+  const ms = g.miembros.filter(m => !m.archivado || (e && (e.pagadores[m.id] || e.reparto.p[m.id])));
   let modo = e?.reparto.m || 'igual';
-  const pagador = e?.pagadoPor || S.ultimoPagador[g.id] || ms[0]?.id;
+  const ultimo = ms.some(m => m.id === S.ultimoPagador[g.id]) ? S.ultimoPagador[g.id] : ms[0]?.id;
+  const pagIni = e?.pagadores || { [ultimo]: 0 };
+  const variosIni = Object.keys(pagIni).length > 1;
   const enReparto = id => (e ? (e.reparto.p[id] || 0) > 0 : true);
   let foto = e?.fotoId ? { id: e.fotoId, dataUrl: null, nueva: false } : null;
 
@@ -475,7 +498,12 @@ function vistaFormGasto(g, e) {
         <label class="campo"><span>Concepto</span>
           <input name="concepto" maxlength="80" autocomplete="off" placeholder="Cena, súper, gasolina…" value="${esc(e?.concepto || '')}"></label>
         <fieldset><legend>Pagado por</legend>
-          <div class="chips">${ms.map(m => `<label class="chip"><input type="radio" name="pagador" value="${m.id}" ${m.id === pagador ? 'checked' : ''}>${avatar(m, 'peq')}${esc(m.nombre)}</label>`).join('')}</div>
+          <div class="chips">${ms.map(m => `<label class="chip"><input type="checkbox" name="pagador" value="${m.id}" ${m.id in pagIni ? 'checked' : ''}>${avatar(m, 'peq')}${esc(m.nombre)}</label>`).join('')}</div>
+          <p class="nota" id="nota-pag">Si pagasteis entre varios, marca a cada uno.</p>
+          <div class="card reparto" id="pag-importes">${ms.map(m => `
+            <label class="fila-rep" data-fila-pag="${m.id}">${avatar(m, 'peq')}<span class="n">${esc(m.nombre)} pagó</span>
+              <input class="imp-m" data-pag="${m.id}" inputmode="decimal" placeholder="0,00" value="${variosIni && pagIni[m.id] ? aInput(pagIni[m.id]) : ''}"></label>`).join('')}</div>
+          <p class="resto" id="resto-pag"></p>
         </fieldset>
         <fieldset><legend>Dividir entre</legend>
           <div class="seg"><button type="button" data-modo="igual">A partes iguales</button><button type="button" data-modo="importes">Importes exactos</button></div>
@@ -504,7 +532,24 @@ function vistaFormGasto(g, e) {
       const f = $('#f');
       const total = () => aCent(f.importe.value);
 
+      const pagSel = () => $$('input[name=pagador]:checked', f).map(i => i.value);
+      const textoResto = dif => dif === 0 ? 'Cuadra con el total ✓' : dif > 0 ? `Faltan ${fmt(dif)}` : `Te pasas en ${fmt(-dif)}`;
+
       function actualizar() {
+        // Pagadores: con más de uno, cada uno pone cuánto pagó
+        const sel = pagSel();
+        const varios = sel.length > 1;
+        $('#pag-importes').hidden = !varios;
+        $('#nota-pag').hidden = varios;
+        $$('[data-fila-pag]').forEach(r => r.hidden = !sel.includes(r.dataset.filaPag));
+        const restoPag = $('#resto-pag');
+        if (varios) {
+          const suma = sel.reduce((a, id) => a + (aCent($(`[data-pag="${id}"]`).value) || 0), 0);
+          const dif = (total() || 0) - suma;
+          restoPag.textContent = textoResto(dif);
+          restoPag.className = 'resto' + (dif ? ' mal' : '');
+        } else { restoPag.textContent = ''; }
+
         $$('.seg button').forEach(b => b.classList.toggle('on', b.dataset.modo === modo));
         $('#rep-igual').hidden = modo !== 'igual';
         $('#rep-importes').hidden = modo !== 'importes';
@@ -518,7 +563,7 @@ function vistaFormGasto(g, e) {
         } else {
           const suma = $$('[data-imp]').reduce((a, i) => a + (aCent(i.value) || 0), 0);
           const dif = t - suma;
-          resto.textContent = dif === 0 ? 'Cuadra con el total ✓' : dif > 0 ? `Faltan ${fmt(dif)} por repartir` : `Te pasas en ${fmt(-dif)}`;
+          resto.textContent = textoResto(dif);
           resto.className = 'resto' + (dif ? ' mal' : '');
         }
       }
@@ -555,10 +600,20 @@ function vistaFormGasto(g, e) {
         const fallo = m => { err.textContent = m; err.hidden = false; };
         const t = total();
         const concepto = f.concepto.value.trim();
-        const pag = $('input[name=pagador]:checked', f)?.value;
+        const sel = pagSel();
         if (!t) return fallo('Escribe un importe válido (por ejemplo 12,50).');
         if (!concepto) return fallo('Escribe un concepto.');
-        if (!pag) return fallo('Elige quién pagó.');
+        if (!sel.length) return fallo('Elige quién pagó.');
+        let pagadores = { [sel[0]]: t };
+        if (sel.length > 1) {
+          pagadores = {};
+          for (const id of sel) {
+            const c = aCent($(`[data-pag="${id}"]`).value);
+            if (c == null) return fallo('Escribe cuánto pagó cada persona.');
+            if (c > 0) pagadores[id] = c;
+          }
+          if (Object.values(pagadores).reduce((a, c) => a + c, 0) !== t) return fallo('Lo que pagó cada uno debe sumar el total.');
+        }
         let p;
         if (modo === 'igual') {
           const ids = $$('input[name=entre]:checked', f).map(i => i.value);
@@ -578,10 +633,10 @@ function vistaFormGasto(g, e) {
         if (foto?.nueva) await DB.guardarFoto({ id: foto.id, dataUrl: foto.dataUrl, subida: false });
         const reg = {
           id: e?.id || uid(), grupoId: g.id, tipo: 'gasto', concepto, importe: t,
-          pagadoPor: pag, reparto: { m: modo, p }, fotoId: foto?.id || '',
+          pagadores, reparto: { m: modo, p }, fotoId: foto?.id || '',
           creado: e?.creado || ahora(), borrado: false,
         };
-        S.ultimoPagador[g.id] = pag;
+        S.ultimoPagador[g.id] = principal(reg);
         marcar('gastos', reg);
         toast(e ? 'Gasto actualizado' : 'Gasto guardado');
         location.replace(e ? `#/g/${g.id}/e/${reg.id}` : `#/g/${g.id}`);
@@ -593,7 +648,7 @@ function vistaFormGasto(g, e) {
 
 function vistaFormGrupo(g) {
   const usados = new Set();
-  if (g) for (const e of gastosDe(g.id)) { usados.add(e.pagadoPor); Object.keys(e.reparto.p).forEach(id => usados.add(id)); }
+  if (g) for (const e of gastosDe(g.id)) { Object.keys(e.pagadores).forEach(id => usados.add(id)); Object.keys(e.reparto.p).forEach(id => usados.add(id)); }
   const fila = m => `<div class="fila-m ${m.archivado ? 'arch' : ''}" data-id="${m.id}" data-arch="${m.archivado ? 1 : ''}">
       ${avatar(m)}<input value="${esc(m.nombre)}" maxlength="40" aria-label="Nombre">
       <button class="icon-btn" type="button" data-quitar title="${m.archivado ? 'Recuperar' : 'Quitar'}">${m.archivado ? '↺' : I.x}</button></div>`;
@@ -758,6 +813,46 @@ async function render() {
   v.bind?.();
 }
 
+/* ---------- Actualizaciones de la app ---------- */
+async function registrarSW() {
+  if (!('serviceWorker' in navigator) || location.protocol === 'file:') return;
+  let reg;
+  try { reg = await navigator.serviceWorker.register('sw.js'); } catch { return; }
+
+  const avisar = () => { if (reg.waiting && navigator.serviceWorker.controller) mostrarActualizacion(reg); };
+  avisar();
+  reg.addEventListener('updatefound', () => {
+    const nuevo = reg.installing;
+    nuevo?.addEventListener('statechange', () => { if (nuevo.state === 'installed') avisar(); });
+  });
+  // Cuando la versión nueva toma el control (tras pulsar "Actualizar"), se recarga la página
+  let recargando = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (recargando || !mostrarActualizacion.pulsado) return;
+    recargando = true;
+    location.reload();
+  });
+  // Buscar versión nueva al volver a la app (en el móvil la app se "reanuda", no se recarga)
+  const comprobar = () => reg.update().catch(() => {});
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') comprobar(); });
+  setInterval(comprobar, 30 * 60 * 1000);
+}
+
+function mostrarActualizacion(reg) {
+  if ($('#actualizar')) return;
+  const b = document.createElement('div');
+  b.id = 'actualizar';
+  b.innerHTML = '<span>Hay una versión nueva de la app</span><button class="btn peq primario" type="button">Actualizar</button>';
+  $('button', b).onclick = () => {
+    mostrarActualizacion.pulsado = true;
+    $('button', b).disabled = true;
+    $('button', b).textContent = 'Actualizando…';
+    if (reg.waiting) reg.waiting.postMessage('actualizar');
+    else location.reload();
+  };
+  document.body.append(b);
+}
+
 /* ---------- Arranque ---------- */
 async function iniciar() {
   try {
@@ -779,8 +874,13 @@ async function iniciar() {
     history.replaceState(null, '', location.pathname + '#/');
   }
 
+  // Datos guardados con versiones antiguas (un solo pagador en "pagadoPor")
+  for (const e of Object.values(S.gastos)) {
+    if (!e.pagadores) { e.pagadores = leerPagadores(e.pagadoPor, e.importe); delete e.pagadoPor; }
+  }
+
   navigator.storage?.persist?.().catch(() => {});
-  if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  registrarSW();
 
   addEventListener('hashchange', () => { render(); scrollTo(0, 0); });
   addEventListener('online', () => programarSync());

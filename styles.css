@@ -220,6 +220,15 @@ input.grande { font-size: 28px; font-weight: 700; }
 .visor { position: fixed; inset: 0; z-index: 20; background: rgba(0,0,0,.92); display: grid; place-items: center; cursor: zoom-out; }
 .visor img { max-width: 100%; max-height: 100%; }
 
+#actualizar {
+  position: fixed; z-index: 25; left: 16px; right: 16px; max-width: 528px; margin: 0 auto;
+  top: calc(12px + env(safe-area-inset-top));
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 10px 10px 10px 16px; border-radius: 14px;
+  background: var(--card); box-shadow: 0 6px 24px rgba(0,0,0,.25); border: 1px solid var(--accent);
+  font-size: 14px; font-weight: 600;
+}
+
 #toast {
   position: fixed; left: 50%; bottom: calc(90px + env(safe-area-inset-bottom)); z-index: 30;
   transform: translate(-50%, 20px); opacity: 0; pointer-events: none; transition: .2s;
