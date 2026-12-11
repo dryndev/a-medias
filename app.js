@@ -269,7 +269,7 @@ function pintarEstado() {
   const el = $('#sync');
   if (!el) return;
   if (estadoSync === 'ok' && numPendientes()) estadoSync = 'pendiente';
-  el.className = 'sync ' + estadoSync;
+  el.className = 'sync e-' + estadoSync;
   el.textContent = textoEstado();
   el.title = ultimoError || '';
 }

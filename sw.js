@@ -1,7 +1,7 @@
 // Service worker: guarda la app en el móvil para que abra sin conexión.
 // Cada vez que se cambie algún archivo de la app, hay que subir el número de VERSION:
 // los móviles detectan la versión nueva y muestran el aviso "Actualizar".
-const VERSION = 'a-medias-v6';
+const VERSION = 'a-medias-v7';
 const ARCHIVOS = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.json', 'icon-192.png', 'icon-512.png'];
 const ANTIGUAS = ['a-medias-v1', 'a-medias-v2', 'a-medias-v3'];   // (no añadir nuevas aquí)   // versiones sin botón de actualizar
 
